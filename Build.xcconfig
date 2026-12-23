@@ -2,7 +2,7 @@
 // https://help.apple.com/xcode/#/dev745c5c974
 
 MARKETING_VERSION = 0.7.714
-CURRENT_PROJECT_VERSION = 0714
+CURRENT_PROJECT_VERSION = 0715
 
 // Unsigned by default: openSSS is distributed as an unsigned IPA for
 // sideloading (the Makefile's `fakesign` step ad-hoc signs it afterwards,
