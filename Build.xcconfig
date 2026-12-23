@@ -16,7 +16,7 @@ AD_HOC_CODE_SIGNING_ALLOWED = YES
 // Vars to be overwritten by `CodeSigning.xcconfig` if exists
 // TODO(openSSS): set DEVELOPMENT_TEAM to your own Apple Team ID (or in CodeSigning.xcconfig)
 DEVELOPMENT_TEAM = XYZ0123456
-ORG_IDENTIFIER = com.openssai
+ORG_IDENTIFIER = com.aran
 
 // Default is free for CI builds, override it using CodeSigning.xcconfig if required
 CODE_SIGN_ENTITLEMENTS = ./AltStore/AltStoreFree.entitlements
@@ -24,7 +24,7 @@ CODE_SIGN_ENTITLEMENTS = ./AltStore/AltStoreFree.entitlements
 // Codesigning settings defined optionally, see `CodeSigning.xcconfig.example`
 #include? "CodeSigning.xcconfig"
 
-PRODUCT_NAME = openSSS
+PRODUCT_NAME = Aran
 
 // openSSS is Chinese-first: the development region is Simplified Chinese.
 DEVELOPMENT_LANGUAGE = zh-Hans
