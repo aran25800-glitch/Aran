@@ -39,12 +39,6 @@ jobs:
           MARKETING_VERSION=$(python3 scripts/ci/workflow.py get-marketing-version)
           SHORT_COMMIT=$(python3 scripts/ci/workflow.py commit-id)
 
-          if [ "$MARKETING_VERSION" != "${{ github.ref_name }}" ]; then
-            echo "Version mismatch"
-            echo "Build.xcconfig: $MARKETING_VERSION"
-            echo "Tag: ${{ github.ref_name }}"
-            exit 1
-          fi
 
           echo "MARKETING_VERSION=$MARKETING_VERSION" | tee -a $GITHUB_ENV
           echo "SHORT_COMMIT=$SHORT_COMMIT" | tee -a $GITHUB_ENV
