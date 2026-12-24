@@ -3,9 +3,9 @@
 //  ShellTabBarController.swift
 //  openSSS
 //
-//  The shell's root container: three navigation stacks (Apps / Location /
-//  Me) under a standard iOS tab bar, which stays visible on pushed screens
-//  too.
+//  The shell's root container: two navigation stacks (Apps / Me) under a
+//  standard iOS tab bar, which stays visible on pushed screens too.
+//  (Aran: the Location tab was removed — virtual location is not used.)
 //  Deep links are routed here: .ipa imports go to the Apps tab,
 //  add-source links present the Sources UI modally, error-log requests open
 //  the diagnostic log from the Me tab.
@@ -18,15 +18,10 @@ import UIKit
 final class ShellTabBarController: UITabBarController
 {
     private let appsViewController = AppsViewController()
-    private let locationViewController = LocationSimulationViewController()
     private let profileViewController = ProfileViewController()
 
     private lazy var appsNavigationController: UINavigationController = {
         makeNavigationController(rootViewController: appsViewController)
-    }()
-
-    private lazy var locationNavigationController: UINavigationController = {
-        makeNavigationController(rootViewController: locationViewController)
     }()
 
     private lazy var profileNavigationController: UINavigationController = {
@@ -49,15 +44,11 @@ final class ShellTabBarController: UITabBarController
             title: NSLocalizedString("Apps", comment: ""),
             image: UIImage(systemName: "square.grid.2x2.fill"),
             tag: 0)
-        locationNavigationController.tabBarItem = UITabBarItem(
-            title: NSLocalizedString("Location", comment: ""),
-            image: UIImage(systemName: "location.fill"),
-            tag: 1)
         profileNavigationController.tabBarItem = UITabBarItem(
             title: NSLocalizedString("Me", comment: ""),
             image: UIImage(systemName: "person.crop.circle.fill"),
-            tag: 2)
-        viewControllers = [appsNavigationController, locationNavigationController, profileNavigationController]
+            tag: 1)
+        viewControllers = [appsNavigationController, profileNavigationController]
 
         tabBar.tintColor = ShellTheme.accentColor
 
@@ -154,7 +145,6 @@ final class ShellTabBarController: UITabBarController
     @objc private func applyTheme()
     {
         appsNavigationController.navigationBar.tintColor = ShellTheme.accentColor
-        locationNavigationController.navigationBar.tintColor = ShellTheme.accentColor
         profileNavigationController.navigationBar.tintColor = ShellTheme.accentColor
         tabBar.tintColor = ShellTheme.accentColor
     }
@@ -210,7 +200,7 @@ final class ShellTabBarController: UITabBarController
 
     @objc private func openErrorLog(_ notification: Notification)
     {
-        selectTab(2)
+        selectTab(1)
         DispatchQueue.main.async { [weak self] in
             self?.profileViewController.openDiagnosticLog()
         }

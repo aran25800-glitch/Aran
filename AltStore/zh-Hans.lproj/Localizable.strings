@@ -564,6 +564,7 @@
 "Failed to Sign In" = "登录失败";
 "Failed to Update %@" = "更新 %@ 失败";
 "Failed to encode pairingFile!" = "配对文件编码失败！";
+"Failed to export certificate." = "导出证书失败。";
 "Failed to export account data!" = "导出账户数据失败！";
 "Failed to export account!" = "导出账户失败！";
 "Failed to find Pairing File!" = "找不到配对文件！";
@@ -1094,6 +1095,7 @@
 "Set Certificate Confirmation" = "设置证书确认";
 "Set Profile Confirmation" = "设置描述文件确认";
 "Set Up Later" = "稍后设置";
+"Set a password to encrypt the exported .p12 certificate file. Leave empty to export without a password." = "设置密码以加密导出的 .p12 证书文件。留空则无密码导出。";
 "Set a password to encrypt the exported .p12 certificate file." = "设置密码以加密导出的 .p12 证书文件。";
 "Set as Preferred" = "设为首选";
 "Setting Up Account" = "正在设置账户";

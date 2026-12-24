@@ -305,6 +305,14 @@ final class AppleIDsViewController: UIViewController
                 self?.confirmSignOut()
             })
         }
+        if case .none = row.certificateStatus {} else
+        {
+            alert.addAction(UIAlertAction(
+                title: NSLocalizedString("Export Certificate", comment: ""), style: .default
+            ) { [weak self] _ in
+                self?.confirmExportCertificate(for: row, sourceView: sourceView)
+            })
+        }
         alert.addAction(UIAlertAction(
             title: NSLocalizedString("Remove Apple ID", comment: ""), style: .destructive
         ) { [weak self] _ in
@@ -430,6 +438,95 @@ final class AppleIDsViewController: UIViewController
         })
         alert.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: ""), style: .cancel))
         present(alert, animated: true)
+    }
+
+    /// Newest locally cached certificate belonging to the given team
+    /// (same subject/issuer team-identifier match as the status lookup),
+    /// expired or not — an expired certificate is still the user's to
+    /// export. Nil when no certificate for the team is cached locally.
+    private static func certificate(forTeamIdentifier identifier: String) -> ALTCertificate?
+    {
+        var certificates = CertificateManager.shared.getAllLocalCertificates()
+        if let active = CertificateManager.shared.activeCertificate?.certificate
+        {
+            certificates.append(active)
+        }
+
+        var seenSerials = Set<String>()
+        var best: (certificate: ALTCertificate, validUntil: Date)?
+        for certificate in certificates
+        {
+            guard seenSerials.insert(certificate.serialNumber).inserted else { continue }
+            guard let data = certificate.data else { continue }
+            let details = parseCertificate(derData: data)
+            guard details.subject.contains(identifier) || details.issuer.contains(identifier) else { continue }
+            let validUntil = details.validUntil ?? .distantPast
+            if best == nil || validUntil > best!.validUntil
+            {
+                best = (certificate, validUntil)
+            }
+        }
+        return best?.certificate
+    }
+
+    /// Asks for an optional export password, then shares the team's
+    /// signing certificate as a .p12 file. An empty password exports
+    /// unencrypted; a non-empty one encrypts the file with it.
+    private func confirmExportCertificate(for row: TeamRow, sourceView: UIView)
+    {
+        guard let certificate = Self.certificate(forTeamIdentifier: row.teamIdentifier) else
+        {
+            ToastView(
+                text: NSLocalizedString("No local certificate was found for this team. Sign in again to provision one.", comment: ""),
+                detailText: nil
+            ).show(in: self)
+            return
+        }
+
+        let alert = UIAlertController(
+            title: NSLocalizedString("Export Certificate Password", comment: ""),
+            message: NSLocalizedString("Set a password to encrypt the exported .p12 certificate file. Leave empty to export without a password.", comment: ""),
+            preferredStyle: .alert
+        )
+        alert.addTextField { textField in
+            textField.placeholder = NSLocalizedString("Password", comment: "")
+            textField.isSecureTextEntry = true
+        }
+        alert.addAction(UIAlertAction(
+            title: NSLocalizedString("Export", comment: ""), style: .default
+        ) { [weak self] _ in
+            let password = alert.textFields?.first?.text
+            self?.exportCertificate(certificate, password: (password?.isEmpty == true) ? nil : password, sourceView: sourceView)
+        })
+        alert.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: ""), style: .cancel))
+        present(alert, animated: true)
+    }
+
+    private func exportCertificate(_ certificate: ALTCertificate, password: String?, sourceView: UIView)
+    {
+        do
+        {
+            let p12Data = try CertificateManager.convert(certificate, password: password)
+            let safeSerial = certificate.serialNumber.unicodeScalars.map {
+                CharacterSet.alphanumerics.contains($0) ? Character($0) : "-"
+            }
+            let filename = "certificate-\(String(safeSerial)).p12"
+            let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+            try p12Data.write(to: fileURL)
+
+            let activityVC = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+            activityVC.popoverPresentationController?.sourceView = sourceView
+            activityVC.popoverPresentationController?.sourceRect = sourceView.bounds
+            present(activityVC, animated: true)
+        }
+        catch
+        {
+            debugLog("[AppleIDsVC] Failed to export certificate: \(error)")
+            ToastView(
+                text: NSLocalizedString("Failed to export certificate.", comment: ""),
+                detailText: error.localizedDescription
+            ).show(in: self)
+        }
     }
 
     private func performRemove(row: TeamRow)
