@@ -280,7 +280,9 @@ struct PairingTutorialView: View {
 /// UIKit presentation anyway.
 extension UIViewController {
     func presentPairingTutorial(animated: Bool = true) {
-        let tutorial = ShellHostingController(rootView: PairingTutorialView())
+        // File pairing is gone: pairing errors now lead to loopback
+        // self-pairing instead of the pairing-file tutorial.
+        let tutorial = LoopbackPairingViewController()
         let navigationController = UINavigationController(rootViewController: tutorial)
         tutorial.navigationItem.leftBarButtonItem = UIBarButtonItem(
             // Note: there is NO UIBarButtonItem(title:style:primaryAction:)

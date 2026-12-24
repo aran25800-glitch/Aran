@@ -332,7 +332,7 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
             case .device:
                 cell.configure(
                     iconSystemName: "iphone", iconTint: accent,
-                    title: NSLocalizedString("Device", comment: ""),
+                    title: NSLocalizedString("Loopback Pairing", comment: ""),
                     value: isPaired
                         ? NSLocalizedString("Paired", comment: "")
                         : NSLocalizedString("Not Paired", comment: ""))
@@ -446,9 +446,7 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
             switch SigningRow(rawValue: indexPath.row)
             {
             case .device:
-                pushSwiftUIView(
-                    PairingFileManagementView(),
-                    title: NSLocalizedString("Device", comment: ""))
+                navigationController?.pushViewController(LoopbackPairingViewController(), animated: true)
             case .appleIDs:
                 navigationController?.pushViewController(AppleIDsViewController(), animated: true)
             case .certificate:

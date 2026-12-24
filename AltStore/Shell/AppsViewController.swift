@@ -535,6 +535,21 @@ final class AppsViewController: UIViewController
             return
         }
 
+        // Cellular-friendly: bring up the built-in loopback first if
+        // Local VPN mode is on and the tunnel is down.
+        AranTunnelManager.shared.ensureRunning { [weak self] error in
+            guard let self = self else { return }
+            if let error = error
+            {
+                ToastView(error: error, opensLog: true).show(in: self)
+                return
+            }
+            self.beginRenewAll(installedApps)
+        }
+    }
+
+    private func beginRenewAll(_ installedApps: [InstalledApp])
+    {
         isRefreshingAll = true
         renewAllButton.isEnabled = false
         renewAllButton.setTitle(NSLocalizedString("Renewing…", comment: ""), for: .normal)
@@ -625,6 +640,19 @@ final class AppsViewController: UIViewController
     private func refresh(_ installedApp: InstalledApp)
     {
         guard AppManager.shared.refreshProgress(for: installedApp) == nil else { return }
+        AranTunnelManager.shared.ensureRunning { [weak self] error in
+            guard let self = self else { return }
+            if let error = error
+            {
+                ToastView(error: error, opensLog: true).show(in: self)
+                return
+            }
+            self.beginRefresh(installedApp)
+        }
+    }
+
+    private func beginRefresh(_ installedApp: InstalledApp)
+    {
 
         tableView.reloadData()
         let group = AppManager.shared.refresh([installedApp], presentingViewController: self)
@@ -697,6 +725,19 @@ final class AppsViewController: UIViewController
     // device: pairing file imported, loopback tunnel on, target app
     // signed with get-task-allow.
     private func enableJIT(_ installedApp: InstalledApp)
+    {
+        AranTunnelManager.shared.ensureRunning { [weak self] error in
+            guard let self = self else { return }
+            if let error = error
+            {
+                ToastView(error: error, opensLog: true).show(in: self)
+                return
+            }
+            self.beginEnableJIT(installedApp)
+        }
+    }
+
+    private func beginEnableJIT(_ installedApp: InstalledApp)
     {
         AppManager.shared.enableJIT(for: installedApp) { [weak self] result in
             DispatchQueue.main.async {

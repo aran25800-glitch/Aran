@@ -104,6 +104,72 @@ final class AranTunnelManager
         manager?.connection.stopVPNTunnel()
     }
 
+    /// Ensures the built-in loopback is up before an operation that
+    /// talks to device services (renew/re-sign/reinstall/JIT), so it
+    /// works on cellular with no Wi-Fi and no external VPN: the tunnel
+    /// is this app's own packet-tunnel extension, not WireGuard.
+    /// No-op in Remote Direct mode. Completion on the main queue with
+    /// nil on success (or when not needed). Needs proper testing.
+    func ensureRunning(completion: @escaping (Error?) -> Void)
+    {
+        guard ConnectionConfig.shared.useLocalVPN else
+        {
+            completion(nil)
+            return
+        }
+        refreshStatus { [weak self] in
+            guard let self = self else { return }
+            if self.status == .connected
+            {
+                completion(nil)
+                return
+            }
+            self.start { [weak self] error in
+                guard let self = self else { return }
+                if let error = error
+                {
+                    completion(error)
+                    return
+                }
+                if self.status == .connected
+                {
+                    completion(nil)
+                    return
+                }
+                var observer: NSObjectProtocol?
+                var finished = false
+                let finish: (Error?) -> Void = { error in
+                    guard !finished else { return }
+                    finished = true
+                    if let observer = observer
+                    {
+                        NotificationCenter.default.removeObserver(observer)
+                    }
+                    completion(error)
+                }
+                observer = NotificationCenter.default.addObserver(
+                    forName: AranTunnelManager.statusDidChangeNotification,
+                    object: nil, queue: .main
+                ) { [weak self] _ in
+                    if self?.status == .connected
+                    {
+                        finish(nil)
+                    }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+                    if self?.status == .connected
+                    {
+                        finish(nil)
+                    }
+                    else
+                    {
+                        finish(NEVPNError(.connectionFailed))
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: - Private
 
     private func adopt(_ manager: NETunnelProviderManager?)

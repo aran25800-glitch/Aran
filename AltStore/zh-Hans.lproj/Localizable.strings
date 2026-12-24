@@ -1752,3 +1752,17 @@
 "openSSS is unable to reach the device endpoint:\n%@\n\nPlease check Connection Settings on the Me tab." = "openSSS 无法连接设备端点：\n%@\n\n请检查「我的」里的连接设置。";
 "openSSS was denied permission to launch %@." = "openSSS 没有权限启动 %@。";
 "openSSS's shared app group “%@” could not be accessed." = "无法访问 openSSS 的共享 App Group“%@”。";
+"Loopback Pairing" = "回环配对";
+"Start Loopback Pairing" = "开始回环配对";
+"Pair Again" = "重新配对";
+"Starting Built-in Loopback…" = "正在启动内置回环…";
+"Waiting for Connection…" = "等待连接…";
+"Enter this code in Settings" = "在设置中输入此配对码";
+"Paired with %@. Signing now works over the loopback." = "已与 %@ 配对，签名将通过回环进行。";
+"Pairing Failed: %@" = "配对失败：%@";
+"Loopback Pairing Steps" = "1. 点「开始回环配对」，内置回环会自动开启。\n2. 打开 设置 → 隐私与安全性 → 开发者模式，滑到底部点「与 Aran 配对」。\n3. 输入锁屏密码，再输入这里显示的 6 位配对码（灵动岛上也能看到）。\n4. 配对完成后回到 Aran，签名和 JIT 将通过回环进行，不再需要配对文件。\n\n前提：iOS 27、开发者模式已开启。配对过程中不要关闭内置回环。";
+"Loopback self-pairing requires iOS 27. On this iOS version, Settings will not show the pairing entry and pairing will time out." = "回环自配对需要 iOS 27。当前系统版本的设置里不会出现配对入口，配对将超时失败。";
+"Continue Anyway" = "仍然继续";
+"Built-in loopback did not connect. Check the VPN configuration in Settings and try again." = "内置回环未能连接。请检查设置里的 VPN 配置后重试。";
+"Aran pairs with this device over its built-in loopback — no computer or pairing file needed. Requires iOS 27 with Developer Mode on." = "Aran 通过内置回环与本机配对，无需电脑和配对文件。需要 iOS 27 且已开启开发者模式。";
+"This device is paired." = "本机已配对。";
