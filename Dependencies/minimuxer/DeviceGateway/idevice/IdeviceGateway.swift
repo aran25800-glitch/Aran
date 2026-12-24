@@ -754,7 +754,7 @@ public final class IdeviceGateway: BaseDeviceGateway, DeviceGatewayAPI, @uncheck
             locationRefreshTimer = nil
         }
         if let client = locationSimulationClient {
-            location_simulation_free(client)
+            aranStub_location_simulation_free(client)
             locationSimulationClient = nil
         }
         if let server = locationRemoteServer {
@@ -788,7 +788,7 @@ public final class IdeviceGateway: BaseDeviceGateway, DeviceGatewayAPI, @uncheck
         defer { locationStateLock.unlock() }
         guard let coordinates = locationActiveCoordinates,
               let client = locationSimulationClient else { return }
-        if let err = location_simulation_set(client, coordinates.latitude, coordinates.longitude) {
+        if let err = aranStub_location_simulation_set(client, coordinates.latitude, coordinates.longitude) {
             let msg = getErrorMessage(from: err)
             safeFreeError(err)
             debugLog("[IdeviceGateway] location refresh failed: \(msg); re-establishing session")
@@ -798,7 +798,7 @@ public final class IdeviceGateway: BaseDeviceGateway, DeviceGatewayAPI, @uncheck
                 guard let newClient = locationSimulationClient else {
                     throw IdeviceGatewayError(.serviceError, reason: "Location session was nil after re-establishing")
                 }
-                if let retryErr = location_simulation_set(newClient, coordinates.latitude, coordinates.longitude) {
+                if let retryErr = aranStub_location_simulation_set(newClient, coordinates.latitude, coordinates.longitude) {
                     let retryMsg = getErrorMessage(from: retryErr)
                     safeFreeError(retryErr)
                     debugLog("[IdeviceGateway] location refresh retry failed: \(retryMsg)")
@@ -850,7 +850,7 @@ public final class IdeviceGateway: BaseDeviceGateway, DeviceGatewayAPI, @uncheck
             throw IdeviceGatewayError(.serviceError, reason: "Remote server handle was nil")
         }
         var client: OpaquePointer? = nil
-        if let err = location_simulation_new(server, &client) {
+        if let err = aranStub_location_simulation_new(server, &client) {
             let msg = getErrorMessage(from: err)
             safeFreeError(err)
             remote_server_free(server)
@@ -873,7 +873,7 @@ public final class IdeviceGateway: BaseDeviceGateway, DeviceGatewayAPI, @uncheck
         guard let client = locationSimulationClient else {
             throw IdeviceGatewayError(.serviceError, reason: "Location simulation session was nil after establishing")
         }
-        if let err = location_simulation_set(client, latitude, longitude) {
+        if let err = aranStub_location_simulation_set(client, latitude, longitude) {
             let msg = getErrorMessage(from: err)
             safeFreeError(err)
             debugLog("[IdeviceGateway] startLocationSimulation() location_simulation_set failed: \(msg)")
@@ -892,7 +892,7 @@ public final class IdeviceGateway: BaseDeviceGateway, DeviceGatewayAPI, @uncheck
         defer { locationStateLock.unlock() }
         if let client = locationSimulationClient {
             // Best effort: ignore clear errors, the session is going away.
-            if let err = location_simulation_clear(client) {
+            if let err = aranStub_location_simulation_clear(client) {
                 debugLog("[IdeviceGateway] stopLocationSimulation() location_simulation_clear failed: \(getErrorMessage(from: err))")
                 safeFreeError(err)
             }
@@ -904,7 +904,7 @@ public final class IdeviceGateway: BaseDeviceGateway, DeviceGatewayAPI, @uncheck
             do {
                 try establishLocationSessionLocked()
                 if let client = locationSimulationClient,
-                   let err = location_simulation_clear(client) {
+                   let err = aranStub_location_simulation_clear(client) {
                     debugLog("[IdeviceGateway] stopLocationSimulation() clear on fresh session failed: \(getErrorMessage(from: err))")
                     safeFreeError(err)
                 }
@@ -959,7 +959,7 @@ public final class IdeviceGateway: BaseDeviceGateway, DeviceGatewayAPI, @uncheck
             guard let client = locationSimulationClient else {
                 throw IdeviceGatewayError(.serviceError, reason: "Location simulation session was nil after establishing")
             }
-            if let err = location_simulation_set(client, coordinates.latitude, coordinates.longitude) {
+            if let err = aranStub_location_simulation_set(client, coordinates.latitude, coordinates.longitude) {
                 let msg = getErrorMessage(from: err)
                 safeFreeError(err)
                 throw IdeviceGatewayError(.serviceError, reason: "Failed to re-set simulated location: \(msg)")
@@ -2819,4 +2819,26 @@ extension IdeviceGateway {
             try self.syncWipeContainer(identifier: identifier)
         }
     }
+}
+
+// MARK: - Aran stubs for location_simulation FFI
+// The released IDevice.xcframework was built without the
+// location_simulation feature, so these symbols do not exist in the
+// binary. Aran does not use virtual location; stub them so the app
+// links. establishLocationSessionLocked() will fail cleanly with
+// "Location simulation handle was nil" if ever called.
+private func aranStub_location_simulation_new(_ server: OpaquePointer?,
+                                              _ handle: UnsafeMutablePointer<OpaquePointer?>?) -> UnsafeMutablePointer<IdeviceFfiError>? {
+    handle?.pointee = nil
+    return nil
+}
+private func aranStub_location_simulation_set(_ handle: OpaquePointer?,
+                                              _ latitude: Double,
+                                              _ longitude: Double) -> UnsafeMutablePointer<IdeviceFfiError>? {
+    return nil
+}
+private func aranStub_location_simulation_clear(_ handle: OpaquePointer?) -> UnsafeMutablePointer<IdeviceFfiError>? {
+    return nil
+}
+private func aranStub_location_simulation_free(_ handle: OpaquePointer?) {
 }
