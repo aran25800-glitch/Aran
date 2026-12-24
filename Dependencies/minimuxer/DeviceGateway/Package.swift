@@ -44,14 +44,15 @@ let package = Package(
          // Use the locally built xcframework with location_simulation on
          // (see ~/workspace/idevice-location/README.md); the file itself
          // lives outside git (local/ is ignored) on the build Mac.
-//         .binaryTarget(
-//             name: "IDevice",
-//             url: "https://github.com/SideStore/idevice/releases/download/v0.1.68-ss-3e55c84/idevice-xcframework-v0.1.68-ss-3e55c84.zip#DeviceGateway",
-//             checksum: "445702d53942597deb4cdec2c4122d16a3f4ac124ce26cd75b68dab3dad92416"
-//         ),
+        // Aran: use the released xcframework. The local path variant only
+        // exists on the upstream author's build Mac (local/ is gitignored),
+        // so CI cannot resolve it. The released binary lacks the
+        // location_simulation symbols; those calls are stubbed in
+        // IdeviceGateway.swift (virtual location is not used in Aran).
         .binaryTarget(
             name: "IDevice",
-            path: "../../../local/idevice/swift/IDevice.xcframework"
+            url: "https://github.com/SideStore/idevice/releases/download/v0.1.68-ss-3e55c84/idevice-xcframework-v0.1.68-ss-3e55c84.zip#DeviceGateway",
+            checksum: "445702d53942597deb4cdec2c4122d16a3f4ac124ce26cd75b68dab3dad92416"
         ),
         .binaryTarget(
             name: "libimobiledevice",
