@@ -252,6 +252,7 @@ clean-build:
 fakesign-apps:
 	ldid -SAltStore/Resources/ReleaseEntitlements.plist openSSS.xcarchive/Products/Applications/openSSS.app/openSSS
 	ldid -SAltWidget/Resources/ReleaseEntitlements.plist openSSS.xcarchive/Products/Applications/openSSS.app/PlugIns/AltWidgetExtension.appex/AltWidgetExtension
+	ldid -SAranTunnel/Resources/ReleaseEntitlements.plist openSSS.xcarchive/Products/Applications/openSSS.app/PlugIns/AranTunnel.appex/AranTunnel
 
 fakesign-sidebackup:	
 	@echo ''

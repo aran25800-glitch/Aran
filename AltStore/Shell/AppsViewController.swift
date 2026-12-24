@@ -602,6 +602,9 @@ final class AppsViewController: UIViewController
             alert.addAction(UIAlertAction(title: NSLocalizedString("Reinstall", comment: ""), style: .default) { [weak self] _ in
                 self?.reinstallFromCache(installedApp)
             })
+            alert.addAction(UIAlertAction(title: NSLocalizedString("Enable JIT", comment: ""), style: .default) { [weak self] _ in
+                self?.enableJIT(installedApp)
+            })
             alert.addAction(UIAlertAction(title: NSLocalizedString("Delete", comment: ""), style: .destructive) { [weak self] _ in
                 self?.deleteApp(installedApp)
             })
@@ -682,6 +685,25 @@ final class AppsViewController: UIViewController
                     case .success:
                         break
                     }
+                }
+            }
+        }
+    }
+
+    // JIT via the existing engine: AppManager.enableJIT ->
+    // EnableJITOperation -> minimuxer debugApp (debugserver attach +
+    // detach). Success is announced by notifyJITSuccess (notification or
+    // toast); only failures are toasted here. Needs proper testing on
+    // device: pairing file imported, loopback tunnel on, target app
+    // signed with get-task-allow.
+    private func enableJIT(_ installedApp: InstalledApp)
+    {
+        AppManager.shared.enableJIT(for: installedApp) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if case .failure(let error) = result
+                {
+                    ToastView(error: error, opensLog: true).show(in: self)
                 }
             }
         }

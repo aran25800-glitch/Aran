@@ -101,6 +101,7 @@ final class ConnectionSettingsViewController: UIViewController
         ])
 
         observeConfigChanges()
+        observeTunnelStatus()
     }
 
     override func viewWillAppear(_ animated: Bool)
@@ -108,6 +109,9 @@ final class ConnectionSettingsViewController: UIViewController
         super.viewWillAppear(animated)
         tableView.reloadData()
         refreshReachability()
+        AranTunnelManager.shared.refreshStatus { [weak self] in
+            self?.tableView.reloadData()
+        }
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle
@@ -131,6 +135,20 @@ final class ConnectionSettingsViewController: UIViewController
                 }
             }
             .store(in: &cancellables)
+    }
+
+    private func observeTunnelStatus()
+    {
+        NotificationCenter.default.addObserver(
+            forName: AranTunnelManager.statusDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.tableView.reloadData()
+            // The loopback peer appears/disappears with the tunnel;
+            // re-probe so the status rows catch up.
+            self?.refreshReachability()
+        }
     }
 
     private func reloadStatusRows()
@@ -244,6 +262,33 @@ final class ConnectionSettingsViewController: UIViewController
         applyConnectionSettings()
     }
 
+    /// Starts/stops the built-in loopback tunnel (AranTunnel extension).
+    /// Only relevant in Local VPN mode; in Remote Direct mode the row is
+    /// hidden and the tunnel state is left untouched.
+    private func builtInTunnelToggled(_ isOn: Bool)
+    {
+        if isOn
+        {
+            AranTunnelManager.shared.start { [weak self] error in
+                guard let self = self else { return }
+                self.tableView.reloadData()
+                if let error = error
+                {
+                    let alertController = UIAlertController(
+                        title: NSLocalizedString("Built-in Loopback", comment: ""),
+                        message: error.localizedDescription,
+                        preferredStyle: .alert)
+                    alertController.addAction(UIAlertAction(title: NSLocalizedString("OK", comment: ""), style: .default))
+                    self.present(alertController, animated: true)
+                }
+            }
+        }
+        else
+        {
+            AranTunnelManager.shared.stop()
+        }
+    }
+
     private func showEmptyRemoteIPAlert()
     {
         // Mirrors the upstream validation: the remote IP is mandatory in
@@ -269,7 +314,17 @@ extension ConnectionSettingsViewController: UITableViewDataSource, UITableViewDe
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int
     {
         // The status section shows the current mode and its reachability.
-        return visibleSections[section] == .status ? 2 : 1
+        // In Local VPN mode the mode section also shows the built-in
+        // loopback tunnel toggle under the mode switch.
+        switch visibleSections[section]
+        {
+        case .mode:
+            return config.useLocalVPN ? 2 : 1
+        case .remote:
+            return 1
+        case .status:
+            return 2
+        }
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell
@@ -277,8 +332,22 @@ extension ConnectionSettingsViewController: UITableViewDataSource, UITableViewDe
         switch visibleSections[indexPath.section]
         {
         case .mode:
+            if indexPath.row == 1
+            {
+                // Built-in loopback toggle, only present in Local VPN mode.
+                let cell = tableView.dequeueReusableCell(withIdentifier: SettingRowCell.reuseIdentifier, for: indexPath) as! SettingRowCell
+                cell.configureCardBackground(position: .bottom)
+                cell.configureToggle(
+                    iconSystemName: "arrow.triangle.2.circlepath", iconTint: ShellTheme.accentColor,
+                    title: NSLocalizedString("Built-in Loopback", comment: ""),
+                    isOn: AranTunnelManager.shared.isRunning,
+                    onToggleChanged: { [weak self] isOn in
+                        self?.builtInTunnelToggled(isOn)
+                    })
+                return cell
+            }
             let cell = tableView.dequeueReusableCell(withIdentifier: ConnectionModeCell.reuseIdentifier, for: indexPath) as! ConnectionModeCell
-            cell.configureCardBackground(position: .single)
+            cell.configureCardBackground(position: config.useLocalVPN ? .top : .single)
             cell.configure(
                 useLocalVPN: config.useLocalVPN,
                 onModeChanged: { [weak self] useLocalVPN in

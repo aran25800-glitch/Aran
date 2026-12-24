@@ -1,0 +1,6 @@
+#include "../Build.xcconfig"
+
+PRODUCT_BUNDLE_IDENTIFIER = $(MAIN_BUNDLE_IDENTIFIER).AranTunnel
+CODE_SIGN_ENTITLEMENTS = AranTunnel/AranTunnel.entitlements
+
+#include? "../local.xcconfig"
