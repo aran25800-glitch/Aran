@@ -22,6 +22,7 @@ struct AltWidgetBundle: WidgetBundle
         
         if #available(iOS 16.1, *) {
             PairingCodeLiveActivity()
+            RefreshLiveActivity()
         }
     }
 }

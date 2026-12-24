@@ -12,7 +12,9 @@
 //  certificate on Apple's servers. The active team's action sheet also
 //  offers Complete Pending Actions, which runs the device-registration /
 //  certificate-provisioning steps skipped at sign-in (the sign-in flow's
-//  skip alerts point here).
+//  skip alerts point here). A certificate section below the list shows
+//  the current signing certificate and imports a .p12 file as the new
+//  current signing certificate (CertificateManager.setActiveCertificate).
 //
 //  After switching to another Apple ID, the user is offered to re-sign all
 //  installed apps with it. This deliberately goes through the resign
@@ -39,6 +41,7 @@
 
 import UIKit
 import CoreData
+import UniformTypeIdentifiers
 
 import SideSign
 
@@ -82,6 +85,7 @@ final class AppleIDsViewController: UIViewController
     private enum Section: Int, CaseIterable
     {
         case teams
+        case certificate
         case add
     }
 
@@ -92,6 +96,12 @@ final class AppleIDsViewController: UIViewController
     }()
 
     private var teams: [TeamRow] = []
+
+    /// The certificate signing currently uses (CertificateManager's active
+    /// certificate), shown in the certificate section. Nil when none is
+    /// loaded, e.g. signed out with no cached certificate.
+    private var activeCertificateName: String?
+    private var activeCertificateSerialNumber: String?
 
     /// Guards against starting a second re-sign-all while one is running.
     private var isResigningAll = false
@@ -143,6 +153,8 @@ final class AppleIDsViewController: UIViewController
         {
             _ = try? CertificateManager.shared.loadActiveCertificate()
         }
+        activeCertificateName = CertificateManager.shared.activeCertificate?.certificate.name
+        activeCertificateSerialNumber = CertificateManager.shared.activeCertificate?.serialNumber
 
         let context = DatabaseManager.shared.viewContext
         let request = Team.fetchRequest()
@@ -529,6 +541,84 @@ final class AppleIDsViewController: UIViewController
         }
     }
 
+    /// Picks a .p12 (or .pfx, the same PKCS#12 container) certificate file
+    /// to import. The imported certificate becomes the current signing
+    /// certificate via CertificateManager.setActiveCertificate, which also
+    /// records it in the local certificate store (importedCertificateSerials)
+    /// so it survives relaunch and shows up in the certificate list.
+    private func presentCertificatePicker()
+    {
+        var supportedTypes = ["p12", "pfx"].compactMap { UTType(filenameExtension: $0) }
+        if supportedTypes.isEmpty
+        {
+            supportedTypes = [.data]
+        }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: supportedTypes, asCopy: true)
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    /// Asks for the .p12 password (empty for an unencrypted file, mirroring
+    /// the export flow), then parses the file and makes it the current
+    /// signing certificate. Needs proper testing on device with a real
+    /// third-party certificate: signing also needs a provisioning profile
+    /// containing this certificate, which importing alone does not create.
+    private func confirmImportCertificate(data: Data, filename: String)
+    {
+        let alert = UIAlertController(
+            title: NSLocalizedString("Import Certificate Password", comment: ""),
+            message: String(format: NSLocalizedString("Enter the password for %@. Leave empty if the file has no password. The imported certificate becomes the current signing certificate.", comment: ""), filename),
+            preferredStyle: .alert
+        )
+        alert.addTextField { textField in
+            textField.placeholder = NSLocalizedString("Password", comment: "")
+            textField.isSecureTextEntry = true
+        }
+        alert.addAction(UIAlertAction(
+            title: NSLocalizedString("Import", comment: ""), style: .default
+        ) { [weak self] _ in
+            let password = alert.textFields?.first?.text
+            self?.importCertificate(data: data, password: (password?.isEmpty == true) ? nil : password)
+        })
+        alert.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: ""), style: .cancel))
+        present(alert, animated: true)
+    }
+
+    private func importCertificate(data: Data, password: String?)
+    {
+        do
+        {
+            let certificate = try CertificateManager.parse(data, password: password)
+            try CertificateManager.shared.setActiveCertificate(certificate)
+            reload()
+
+            let isExpired: Bool
+            if let derData = certificate.data,
+               let validUntil = parseCertificate(derData: derData).validUntil
+            {
+                isExpired = validUntil <= Date()
+            }
+            else
+            {
+                isExpired = false
+            }
+            ToastView(
+                text: NSLocalizedString("Certificate Imported", comment: ""),
+                detailText: isExpired
+                    ? String(format: NSLocalizedString("%@ is now the current signing certificate, but it has expired.", comment: ""), certificate.name)
+                    : String(format: NSLocalizedString("%@ is now the current signing certificate.", comment: ""), certificate.name)
+            ).show(in: self)
+        }
+        catch
+        {
+            debugLog("[AppleIDsVC] Failed to import certificate: \(error)")
+            ToastView(
+                text: NSLocalizedString("Failed to import certificate.", comment: ""),
+                detailText: error.localizedDescription
+            ).show(in: self)
+        }
+    }
+
     private func performRemove(row: TeamRow)
     {
         Task { @MainActor [weak self] in
@@ -908,6 +998,7 @@ extension AppleIDsViewController: UITableViewDataSource, UITableViewDelegate
         switch Section(rawValue: section)
         {
         case .teams: return teams.isEmpty ? 1 : teams.count
+        case .certificate: return 2
         case .add: return 1
         case .none: return 0
         }
@@ -940,6 +1031,25 @@ extension AppleIDsViewController: UITableViewDataSource, UITableViewDelegate
             cell.configure(row: teams[indexPath.row])
             return cell
 
+        case .certificate:
+            let cell = tableView.dequeueReusableCell(withIdentifier: SettingRowCell.reuseIdentifier, for: indexPath) as! SettingRowCell
+            cell.configureCardBackground(position: indexPath.row == 0 ? .top : .bottom)
+            if indexPath.row == 0
+            {
+                // Status only: which certificate signing currently uses.
+                cell.configureInfo(
+                    iconSystemName: "checkmark.seal", iconTint: ShellTheme.accentColor,
+                    title: NSLocalizedString("Current Signing Certificate", comment: ""),
+                    value: activeCertificateName ?? NSLocalizedString("No Certificate", comment: ""))
+            }
+            else
+            {
+                cell.configure(
+                    iconSystemName: "square.and.arrow.down", iconTint: ShellTheme.accentColor,
+                    title: NSLocalizedString("Import Certificate", comment: ""))
+            }
+            return cell
+
         case .add:
             let cell = tableView.dequeueReusableCell(withIdentifier: SettingRowCell.reuseIdentifier, for: indexPath) as! SettingRowCell
             cell.configureCardBackground(position: .single)
@@ -967,6 +1077,11 @@ extension AppleIDsViewController: UITableViewDataSource, UITableViewDelegate
             }
             guard let cell = tableView.cellForRow(at: indexPath) else { return }
             showActions(for: teams[indexPath.row], sourceView: cell)
+        case .certificate:
+            if indexPath.row == 1
+            {
+                presentCertificatePicker()
+            }
         case .add:
             signIn()
         case .none:
@@ -976,9 +1091,47 @@ extension AppleIDsViewController: UITableViewDataSource, UITableViewDelegate
 
     func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String?
     {
-        guard Section(rawValue: section) == .teams else { return nil }
-        return NSLocalizedString(
-            "Signing and refreshing use the active Apple ID. Switching to another Apple ID signs you in again with that account when needed.", comment: "")
+        switch Section(rawValue: section)
+        {
+        case .teams:
+            return NSLocalizedString(
+                "Signing and refreshing use the active Apple ID. Switching to another Apple ID signs you in again with that account when needed.", comment: "")
+        case .certificate:
+            if let serialNumber = activeCertificateSerialNumber
+            {
+                return String(format: NSLocalizedString(
+                    "Current certificate serial: %@. Importing a .p12 certificate makes it the current signing certificate.", comment: ""), serialNumber)
+            }
+            return NSLocalizedString(
+                "Importing a .p12 certificate makes it the current signing certificate.", comment: "")
+        case .add, .none:
+            return nil
+        }
+    }
+}
+
+// MARK: - UIDocumentPickerDelegate
+
+extension AppleIDsViewController: UIDocumentPickerDelegate
+{
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL])
+    {
+        guard let url = urls.first else { return }
+        // asCopy: true, so the file is already in the app's sandbox and
+        // needs no security-scoped access.
+        do
+        {
+            let data = try Data(contentsOf: url)
+            confirmImportCertificate(data: data, filename: url.lastPathComponent)
+        }
+        catch
+        {
+            debugLog("[AppleIDsVC] Failed to read certificate file: \(error)")
+            ToastView(
+                text: NSLocalizedString("Failed to import certificate.", comment: ""),
+                detailText: error.localizedDescription
+            ).show(in: self)
+        }
     }
 }
 #endif

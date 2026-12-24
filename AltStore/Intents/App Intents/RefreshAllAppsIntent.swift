@@ -233,3 +233,116 @@ private extension RefreshAllAppsIntent
         }
     }
 }
+
+// MARK: - Refresh a specific app (Aran: Seal-parity shortcut)
+
+@available(iOS 17.0, tvOS 17.0, *)
+struct RefreshableAppEntity: AppEntity
+{
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Installed App"
+    static var defaultQuery = RefreshableAppQuery()
+
+    var id: String // bundle identifier
+    var name: String
+
+    var displayRepresentation: DisplayRepresentation {
+        DisplayRepresentation(title: "\(name)")
+    }
+}
+
+@available(iOS 17.0, tvOS 17.0, *)
+struct RefreshableAppQuery: EntityQuery
+{
+    func entities(for identifiers: [String]) async throws -> [RefreshableAppEntity]
+    {
+        try await DatabaseManager.shared.start()
+        let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
+        return await context.perform {
+            InstalledApp.fetchAppsForRefreshingAll(in: context)
+                .filter { identifiers.contains($0.bundleIdentifier) }
+                .map { RefreshableAppEntity(id: $0.bundleIdentifier, name: $0.name) }
+        }
+    }
+
+    func suggestedEntities() async throws -> [RefreshableAppEntity]
+    {
+        try await DatabaseManager.shared.start()
+        let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
+        return await context.perform {
+            InstalledApp.fetchAppsForRefreshingAll(in: context)
+                .map { RefreshableAppEntity(id: $0.bundleIdentifier, name: $0.name) }
+                .sorted { $0.name < $1.name }
+        }
+    }
+}
+
+@available(iOS 17.0, tvOS 17.0, *)
+struct RefreshAppIntent: AppIntent, ProgressReportingIntent
+{
+    static var title: LocalizedStringResource = "Refresh App"
+    static var description = IntentDescription("Refreshes one sideloaded app to prevent it from expiring.")
+    static var openAppWhenRun = false
+
+    @Parameter(title: "App")
+    var app: RefreshableAppEntity
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Refresh \(\.$app)")
+    }
+
+    init()
+    {
+        self.progress.completedUnitCount = 0
+        self.progress.totalUnitCount = 1
+    }
+
+    func perform() async throws -> some IntentResult & ProvidesDialog
+    {
+        do
+        {
+            try await DatabaseManager.shared.start()
+            let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
+            let bundleID = app.id
+            let installedApp = await context.perform {
+                InstalledApp.fetchAppsForRefreshingAll(in: context)
+                    .first { $0.bundleIdentifier == bundleID }
+            }
+            guard let installedApp else {
+                return .result(dialog: "That app is no longer installed.")
+            }
+
+            let intentProgress = self.progress
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                let operation = try? AppManager.shared.backgroundRefresh([installedApp]) { result in
+                    switch result
+                    {
+                    case .failure(let error):
+                        continuation.resume(throwing: error)
+                    case .success(let results):
+                        if let failure = results.values.compactMap({ result -> Error? in
+                            if case .failure(let error) = result, !(error is CancellationError) { return error }
+                            return nil
+                        }).first
+                        {
+                            continuation.resume(throwing: failure)
+                        }
+                        else
+                        {
+                            continuation.resume()
+                        }
+                    }
+                }
+                guard let operation else {
+                    continuation.resume(throwing: OperationError.noInstalledApps)
+                    return
+                }
+                intentProgress.addChild(operation.progress, withPendingUnitCount: 1)
+            }
+            return .result(dialog: "\(app.name) has been refreshed.")
+        }
+        catch
+        {
+            throw IntentError(error)
+        }
+    }
+}

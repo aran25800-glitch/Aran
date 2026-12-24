@@ -33,6 +33,21 @@ final class AppsViewController: UIViewController
     private var selectedTab: Tab = .installed
     private var isRefreshingAll = false
 
+    /// Bundle IDs (InstalledApp.bundleIdentifier) the user marked for
+    /// automatic JIT: entering this tab tries to enable JIT for each of
+    /// them, once per launch, failures silent. Stored as a string array.
+    private static let jitAutoEnableDefaultsKey = "shell.jitAutoEnableBundleIDs"
+
+    /// Bundle IDs already auto-attempted in this process, so switching
+    /// tabs back and forth does not re-attach the debugger every time.
+    /// Static: survives this view controller being recreated.
+    private static var jitAutoAttemptedBundleIDs: Set<String> = []
+    private var isAttemptingAutoJIT = false
+
+    /// Pending IPA awaiting a dylib pick for injection; nil when the
+    /// document picker is in its normal IPA-import mode.
+    private var injectionTarget: PendingIPA?
+
     /// Bundle IDs with an in-flight install/refresh, in start order. Drives
     /// the install-progress popup (the first entry is the one shown).
     private var inFlightBundleIDs: [String] = []
@@ -189,6 +204,8 @@ final class AppsViewController: UIViewController
         // (e.g. a background refresh) so the popup shows them on return.
         recomputeInFlight()
         syncProgressPopup()
+        // Launch lands on this tab, so this also covers app start.
+        attemptAutoEnableJIT()
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle
@@ -558,8 +575,15 @@ final class AppsViewController: UIViewController
         tableView.reloadData()
 
         let group = AppManager.shared.refresh(installedApps, presentingViewController: self)
+        RefreshLiveActivityManager.shared.start(
+            title: NSLocalizedString("Renewing", comment: ""),
+            detail: String(format: NSLocalizedString("%d apps", comment: ""), installedApps.count),
+            progress: group.progress)
         group.completionHandler = { [weak self] results in
             DispatchQueue.main.async {
+                RefreshLiveActivityManager.shared.finish(
+                    title: NSLocalizedString("Renewing", comment: ""),
+                    detail: NSLocalizedString("Done", comment: ""))
                 guard let self else { return }
                 self.isRefreshingAll = false
                 self.renewAllButton.isEnabled = true
@@ -620,6 +644,12 @@ final class AppsViewController: UIViewController
             alert.addAction(UIAlertAction(title: NSLocalizedString("Enable JIT", comment: ""), style: .default) { [weak self] _ in
                 self?.enableJIT(installedApp)
             })
+            let jitAutoEnableTitle = String(
+                format: NSLocalizedString("Auto-Enable JIT: %@", comment: ""),
+                NSLocalizedString(Self.isJITAutoEnabled(for: installedApp) ? "On" : "Off", comment: ""))
+            alert.addAction(UIAlertAction(title: jitAutoEnableTitle, style: .default) { [weak self] _ in
+                self?.toggleJITAutoEnable(installedApp)
+            })
             alert.addAction(UIAlertAction(title: NSLocalizedString("Delete", comment: ""), style: .destructive) { [weak self] _ in
                 self?.deleteApp(installedApp)
             })
@@ -656,8 +686,15 @@ final class AppsViewController: UIViewController
 
         tableView.reloadData()
         let group = AppManager.shared.refresh([installedApp], presentingViewController: self)
+        RefreshLiveActivityManager.shared.start(
+            title: NSLocalizedString("Renewing", comment: ""),
+            detail: installedApp.name,
+            progress: group.progress)
         group.completionHandler = { [weak self] results in
             DispatchQueue.main.async {
+                RefreshLiveActivityManager.shared.finish(
+                    title: NSLocalizedString("Renewing", comment: ""),
+                    detail: installedApp.name)
                 guard let self else { return }
                 self.tableView.reloadData()
                 if let failure = results.values.compactMap({ result -> Error? in
@@ -750,6 +787,106 @@ final class AppsViewController: UIViewController
         }
     }
 
+    // MARK: - JIT auto-enable
+
+    private static func jitAutoEnableBundleIDs() -> [String]
+    {
+        UserDefaults.standard.stringArray(forKey: jitAutoEnableDefaultsKey) ?? []
+    }
+
+    private static func isJITAutoEnabled(for installedApp: InstalledApp) -> Bool
+    {
+        jitAutoEnableBundleIDs().contains(installedApp.bundleIdentifier)
+    }
+
+    /// Flips the app's auto-JIT mark. Turning it on also attempts JIT
+    /// right away (that attempt counts as this launch's attempt);
+    /// turning it off only removes the mark, JIT itself is not revoked.
+    private func toggleJITAutoEnable(_ installedApp: InstalledApp)
+    {
+        var bundleIDs = Self.jitAutoEnableBundleIDs()
+        if let index = bundleIDs.firstIndex(of: installedApp.bundleIdentifier)
+        {
+            bundleIDs.remove(at: index)
+            UserDefaults.standard.set(bundleIDs, forKey: Self.jitAutoEnableDefaultsKey)
+            ToastView(
+                text: String(format: NSLocalizedString("Auto-Enable JIT Off for %@", comment: ""), installedApp.name),
+                detailText: nil
+            ).show(in: self)
+        }
+        else
+        {
+            bundleIDs.append(installedApp.bundleIdentifier)
+            UserDefaults.standard.set(bundleIDs, forKey: Self.jitAutoEnableDefaultsKey)
+            ToastView(
+                text: String(format: NSLocalizedString("Auto-Enable JIT On for %@", comment: ""), installedApp.name),
+                detailText: NSLocalizedString("JIT will be enabled automatically when Aran starts.", comment: "")
+            ).show(in: self)
+            Self.jitAutoAttemptedBundleIDs.remove(installedApp.bundleIdentifier)
+            attemptAutoEnableJIT()
+        }
+    }
+
+    /// Tries JIT for every marked, installed app not yet attempted this
+    /// launch, one at a time (debugserver attach is not parallel-safe).
+    /// Failures are only logged — no toast, no alert. Success still goes
+    /// through the engine's notifyJITSuccess (notification, or a toast
+    /// when notifications are off); suppressing that would mean changing
+    /// EnableJITOperation. The loopback tunnel is only brought up when
+    /// there is actually something to attempt. Needs proper testing on
+    /// device, same prerequisites as manual Enable JIT.
+    private func attemptAutoEnableJIT()
+    {
+        guard !isAttemptingAutoJIT else { return }
+
+        let markedBundleIDs = Set(Self.jitAutoEnableBundleIDs())
+        guard !markedBundleIDs.isEmpty else { return }
+
+        let targets = installedApps.filter { app in
+            markedBundleIDs.contains(app.bundleIdentifier)
+                && app.bundleIdentifier != StoreApp.altstoreAppID
+                && !Self.jitAutoAttemptedBundleIDs.contains(app.bundleIdentifier)
+                && AppManager.shared.refreshProgress(for: app) == nil
+        }
+        guard !targets.isEmpty else { return }
+
+        // Mark before starting so re-entering the tab mid-attempt (or a
+        // failure) never retries within this launch.
+        Self.jitAutoAttemptedBundleIDs.formUnion(targets.map(\.bundleIdentifier))
+        isAttemptingAutoJIT = true
+
+        AranTunnelManager.shared.ensureRunning { [weak self] error in
+            guard let self else { return }
+            if let error = error
+            {
+                debugLog("[AppsVC] Auto-JIT skipped, loopback unavailable: \(error)")
+                self.isAttemptingAutoJIT = false
+                return
+            }
+            self.attemptAutoEnableJITNext(remaining: targets)
+        }
+    }
+
+    private func attemptAutoEnableJITNext(remaining: [InstalledApp])
+    {
+        guard let next = remaining.first else
+        {
+            isAttemptingAutoJIT = false
+            return
+        }
+        let rest = Array(remaining.dropFirst())
+        AppManager.shared.enableJIT(for: next) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if case .failure(let error) = result
+                {
+                    debugLog("[AppsVC] Auto-JIT failed for \(next.bundleIdentifier): \(error)")
+                }
+                self.attemptAutoEnableJITNext(remaining: rest)
+            }
+        }
+    }
+
     private func deleteApp(_ installedApp: InstalledApp)
     {
         guard installedApp.isActive else { return }
@@ -813,6 +950,36 @@ final class AppsViewController: UIViewController
         alertController.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: ""), style: .cancel))
         alertController.addAction(confirmAction)
         present(alertController, animated: true)
+    }
+
+    // MARK: - dylib injection
+
+    private func presentDylibPicker(for item: PendingIPA)
+    {
+        injectionTarget = item
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: true)
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    private func injectDylib(at dylibURL: URL, into item: PendingIPA)
+    {
+        let ipaURL = PendingIPAStore.shared.ipaURL(for: item)
+        Task.detached(priority: .userInitiated) {
+            let result = Result { try DylibInjector.inject(dylibURL: dylibURL, intoIPAAt: ipaURL) }
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                switch result
+                {
+                case .success:
+                    ToastView(text: String(format: NSLocalizedString("Injected %@ into %@. Tap the app to install it.", comment: ""),
+                                           dylibURL.lastPathComponent, item.name),
+                              detailText: nil).show(in: self)
+                case .failure(let error):
+                    ToastView(error: error, opensLog: true).show(in: self)
+                }
+            }
+        }
     }
 
     // MARK: - Pending app install
@@ -1026,6 +1193,24 @@ extension AppsViewController: UITableViewDataSource, UITableViewDelegate
         }
     }
 
+    func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration?
+    {
+        guard selectedTab == .pending, !pendingApps.isEmpty else { return nil }
+        let item = pendingApps[indexPath.row]
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            UIMenu(children: [
+                UIAction(title: NSLocalizedString("Install", comment: ""),
+                         image: UIImage(systemName: "square.and.arrow.down")) { _ in
+                    self?.installPending(item)
+                },
+                UIAction(title: NSLocalizedString("Inject dylib…", comment: ""),
+                         image: UIImage(systemName: "syringe")) { _ in
+                    self?.presentDylibPicker(for: item)
+                },
+            ])
+        }
+    }
+
     func tableView(_ tableView: UITableView, canEditRowAt indexPath: IndexPath) -> Bool
     {
         // Pending entries can be swiped away; installed apps use Delete.
@@ -1098,6 +1283,9 @@ extension AppsViewController: NSFetchedResultsControllerDelegate
         {
             tableView.reloadData()
         }
+        // Covers first launch, where the database may finish loading
+        // after viewWillAppear; already-attempted apps are skipped.
+        attemptAutoEnableJIT()
     }
 }
 
@@ -1108,7 +1296,20 @@ extension AppsViewController: UIDocumentPickerDelegate
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL])
     {
         guard let url = urls.first else { return }
-        importIPA(at: url)
+        if let target = injectionTarget
+        {
+            injectionTarget = nil
+            injectDylib(at: url, into: target)
+        }
+        else
+        {
+            importIPA(at: url)
+        }
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController)
+    {
+        injectionTarget = nil
     }
 }
 
